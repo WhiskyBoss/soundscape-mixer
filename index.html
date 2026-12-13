@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聲音地景混音 Soundscape Mixer</title>
+<style>
+:root{--bg:#0e1620;--card:#182636;--ink:#e8f1f8;--mut:#9db4c6;--acc:#5ec8d8;--acc2:#f2b879;--line:#2a415a}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:22px 16px 6px;text-align:center}h1{margin:0;font-size:1.7rem}.sub{color:var(--mut);margin:6px 0 0}
+main{max-width:880px;margin:0 auto;padding:14px 14px 30px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0}
+h2{font-size:1.05rem;margin:0 0 10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{background:#22384f;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:.95rem;cursor:pointer}
+button.on{background:var(--acc);color:#06222a;border-color:var(--acc);font-weight:700}
+button:active{transform:scale(.97)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.chan{border:1px solid var(--line);border-radius:12px;padding:12px;background:#13202f}
+.chan.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+.chan .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.chan .nm{font-weight:700}.chan .ds{color:var(--mut);font-size:.82rem;margin:4px 0 8px;min-height:2.4em}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.volrow{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--mut)}
+.volrow output{min-width:3em;text-align:right;color:var(--ink)}
+canvas{width:100%;height:110px;background:#0a121c;border-radius:10px;display:block}
+.note{color:var(--mut);font-size:.88rem}.big{font-size:1.05rem;font-weight:700}
+select,input[type=number]{background:#22384f;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+a.dl{color:var(--acc2);font-weight:700}
+footer{max-width:880px;margin:0 auto;padding:0 16px 34px;color:var(--mut);font-size:.82rem}
+@media(max-width:520px){h1{font-size:1.4rem}.grid{grid-template-columns:1fr 1fr}.chan .ds{display:none}}
+</style>
+</head>
+<body>
+<header>
+<h1>🎧 聲音地景混音</h1>
+<p class="sub">Soundscape Mixer — 所有聲音皆由 WebAudio 即時合成，沒有任何音檔</p>
+</header>
+<main>
+<section class="card">
+<h2>🎚️ 主控</h2>
+<div class="volrow"><span>主音量</span><input type="range" id="masterVol" min="0" max="100" value="80" aria-label="主音量"><output id="masterOut">80%</output></div>
+<p class="note" id="status">尚未啟動音訊 — 點任一聲道或預設即可開始（瀏覽器要求使用者操作後才能播放聲音）。</p>
+<p class="big" id="mixSummary">目前混音：無聲道開啟</p>
+<canvas id="viz" width="800" height="110" aria-label="音訊視覺化"></canvas>
+<p class="note">視覺化：即時頻譜（AnalyserNode）。若裝置不支援 canvas / WebAudio，此區會靜默略過。</p>
+</section>
+
+<section class="card">
+<h2>🌈 預設場景</h2>
+<div class="row" id="presetRow"></div>
+<div class="row" style="margin-top:10px"><button id="stopAll">⏹ 全部停止</button></div>
+</section>
+
+<section class="card">
+<h2>🔊 聲道（點按開關，滑桿調音量）</h2>
+<div class="grid" id="chanGrid"></div>
+</section>
+
+<section class="card">
+<h2>🌙 睡眠定時（漸弱淡出）</h2>
+<div class="row">
+<label>分鐘 <input type="number" id="sleepMin" min="1" max="480" value="30" style="width:6em"></label>
+<button id="sleepStart">開始定時</button>
+<button id="sleepCancel">取消定時</button>
+<span id="sleepStatus" class="note">未設定</span>
+</div>
+<p class="note">定時結束前最後 60 秒（或全程若更短）音量會平滑淡出至靜音並停止所有聲道。</p>
+</section>
+
+<section class="card">
+<h2>⏺ 錄製混音</h2>
+<div class="row">
+<button id="recBtn">開始錄音</button>
+<span id="recStatus" class="note"></span>
+<span id="recLink"></span>
+</div>
+<p class="note" id="recNote"></p>
+</section>
+
+<section class="card">
+<h2>🔒 隱私說明</h2>
+<p class="note">所有聲音（雨、海浪、風、鳥鳴、營火等）都在你的裝置上以 WebAudio 即時合成產生，不下載任何音檔、不上傳任何資料、不使用麥克風。錄音功能也只在本機產生檔案供你下載。</p>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利、教育與娛樂用途的合成音景工具。合成聲音為程式近似模擬，並非真實環境錄音，效果因裝置與瀏覽器而異。請注意聆聽音量，長時間或過大音量可能損害聽力；睡前使用請自行評估。本站不蒐集個人資料。</p>
+</footer>
+<script>
+"use strict";
+/* ---------- 純邏輯（可測試） ---------- */
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+/* 產生噪聲樣本：white 均勻隨機；pink 用 Paul Kellet 濾波近似；brown 積分漏洩 */
+function generateNoise(type,n,seed){
+  const rnd=mulberry32(seed==null?42:seed),out=new Float32Array(n);
+  let b0=0,b1=0,b2=0,last=0;
+  for(let i=0;i<n;i++){
+    const w=rnd()*2-1;
+    if(type==="pink"){
+      b0=0.997*b0+0.029591*w;b1=0.985*b1+0.032534*w;b2=0.95*b2+0.048056*w;
+      out[i]=(b0+b1+b2+w*0.05)*3.5;
+    }else if(type==="brown"){
+      last=(last+0.02*w)/1.02;out[i]=last*3.5;
+    }else{out[i]=w;}
+    if(out[i]>1)out[i]=1;if(out[i]<-1)out[i]=-1;
+  }
+  return out;
+}
+const CHANNELS=[
+ {id:"rain",name:"雨聲",icon:"🌧️",desc:"濾波噪聲模擬綿綿細雨",vol:0.7},
+ {id:"ocean",name:"海浪",icon:"🌊",desc:"低頻噪聲加 LFO 起伏的浪潮",vol:0.7},
+ {id:"wind",name:"風聲",icon:"🍃",desc:"緩慢掃頻的帶通噪聲",vol:0.5},
+ {id:"birds",name:"森林鳥鳴",icon:"🐦",desc:"隨機啁啾的振盪器鳥叫",vol:0.5},
+ {id:"campfire",name:"營火劈啪",icon:"🔥",desc:"低沉火聲加隨機爆裂聲",vol:0.6},
+ {id:"stream",name:"溪流",icon:"🏞️",desc:"高頻水流噪聲加細微波動",vol:0.55},
+ {id:"thunder",name:"遠雷",icon:"⛈️",desc:"偶爾隆隆作響的低頻雷聲",vol:0.6},
+ {id:"crickets",name:"夜晚蟲鳴",icon:"🦗",desc:"高頻脈衝的蟋蟀合唱",vol:0.4},
+ {id:"cafe",name:"咖啡館氛圍",icon:"☕",desc:"人聲頻段的模糊嗡鳴近似",vol:0.45},
+ {id:"white",name:"白噪聲",icon:"⬜",desc:"全頻段均勻能量噪聲",vol:0.4},
+ {id:"pink",name:"粉紅噪聲",icon:"🌸",desc:"每八度能量遞減，較柔和",vol:0.45},
+ {id:"brown",name:"棕色噪聲",icon:"🟤",desc:"深沉低頻，如遠方瀑布",vol:0.5}
+];
+const PRESETS=[
+ {id:"rainy-night",name:"🌧️ 雨夜",mix:{rain:0.8,thunder:0.35,wind:0.25}},
+ {id:"seaside",name:"🏖️ 海邊",mix:{ocean:0.85,wind:0.3,birds:0.25}},
+ {id:"forest",name:"🌲 森林",mix:{birds:0.6,stream:0.5,wind:0.35}},
+ {id:"campfire",name:"🏕️ 營火夜話",mix:{campfire:0.85,crickets:0.4,wind:0.15}},
+ {id:"cafe-rain",name:"☕ 雨天咖啡館",mix:{cafe:0.6,rain:0.5}}
+];
+const state={master:0.8,channels:{},preset:null,sleep:null,recording:false};
+CHANNELS.forEach(c=>state.channels[c.id]={on:false,vol:c.vol});
+function chanDef(id){const c=CHANNELS.find(x=>x.id===id);if(!c)throw new Error("unknown channel "+id);return c;}
+function setChannel(id,on,vol){chanDef(id);const s=state.channels[id];if(on!=null)s.on=!!on;if(vol!=null)s.vol=Math.min(1,Math.max(0,vol));return s;}
+function setMaster(v){state.master=Math.min(1,Math.max(0,v));return state.master;}
+function effectiveGain(id){const s=state.channels[id];return s&&s.on?s.vol*state.master:0;}
+function activeChannels(){return CHANNELS.filter(c=>state.channels[c.id].on).map(c=>c.id);}
+function applyPreset(id){
+  const p=PRESETS.find(x=>x.id===id);if(!p)throw new Error("unknown preset "+id);
+  CHANNELS.forEach(c=>{const v=p.mix[c.id];state.channels[c.id]={on:v!=null,vol:v!=null?v:c.vol};});
+  state.preset=id;return p;
+}
+function stopAll(){CHANNELS.forEach(c=>state.channels[c.id].on=false);state.preset=null;}
+function mixSummary(){
+  const act=activeChannels();
+  if(!act.length)return"目前混音：無聲道開啟";
+  return"目前混音："+act.map(id=>chanDef(id).name+" "+Math.round(state.channels[id].vol*100)+"%").join("、")+"（主音量 "+Math.round(state.master*100)+"%）";
+}
+/* 睡眠淡出：最後 fadeSec 秒由 1 線性降至 0 */
+function sleepFadeFactor(elapsedSec,totalSec,fadeSec){
+  if(totalSec<=0)return 0;
+  if(elapsedSec<=0)return 1;
+  if(elapsedSec>=totalSec)return 0;
+  const f=Math.min(fadeSec==null?60:fadeSec,totalSec);
+  const remain=totalSec-elapsedSec;
+  return remain>=f?1:remain/f;
+}
+function recordSupported(env){
+  env=env||(typeof window!=="undefined"?window:{});
+  return typeof env.MediaRecorder==="function";
+}
+function audioSupported(env){
+  env=env||(typeof window!=="undefined"?window:{});
+  return typeof (env.AudioContext||env.webkitAudioContext)==="function";
+}
+
+/* ---------- WebAudio 引擎（全部 guarded，jsdom 無 AudioContext 時靜默） ---------- */
+let ctx=null,masterGain=null,analyser=null,recDest=null,nodes={},timers={},sleepTimer=null,rafId=null;
+function ensureCtx(){
+  if(ctx)return true;
+  if(!audioSupported())return false;
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    ctx=new AC();
+    masterGain=ctx.createGain();masterGain.gain.value=state.master;
+    analyser=ctx.createAnalyser();analyser.fftSize=256;
+    masterGain.connect(analyser);analyser.connect(ctx.destination);
+    if(ctx.createMediaStreamDestination){recDest=ctx.createMediaStreamDestination();masterGain.connect(recDest);}
+    drawViz();
+    return true;
+  }catch(e){ctx=null;return false;}
+}
+function noiseSource(type,seconds){
+  const len=Math.floor(ctx.sampleRate*(seconds||4));
+  const buf=ctx.createBuffer(1,len,ctx.sampleRate);
+  buf.getChannelData(0).set(generateNoise(type,len,Math.floor(Math.random()*1e9)));
+  const src=ctx.createBufferSource();src.buffer=buf;src.loop=true;return src;
+}
+function chain(){const g=ctx.createGain();g.connect(masterGain);return g;}
+function lfo(freq,depth,param,base){
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.frequency.value=freq;g.gain.value=depth;o.connect(g);g.connect(param);
+  if(base!=null)param.value=base;o.start();return[o,g];
+}
+function every(id,ms,fn){timers[id]=setInterval(fn,ms);}
+const BUILDERS={
+  rain(out){const s=noiseSource("pink"),f=ctx.createBiquadFilter();f.type="lowpass";f.frequency.value=1400;s.connect(f);f.connect(out);s.start();return[s];},
+  ocean(out){const s=noiseSource("brown"),f=ctx.createBiquadFilter();f.type="lowpass";f.frequency.value=500;
+    const g=ctx.createGain();s.connect(f);f.connect(g);g.connect(out);s.start();
+    return[s].concat(lfo(0.09,0.35,g.gain,0.6));},
+  wind(out){const s=noiseSource("pink"),f=ctx.createBiquadFilter();f.type="bandpass";f.Q.value=0.6;
+    s.connect(f);f.connect(out);s.start();return[s].concat(lfo(0.07,260,f.frequency,480));},
+  stream(out){const s=noiseSource("white"),f=ctx.createBiquadFilter();f.type="bandpass";f.frequency.value=2600;f.Q.value=0.4;
+    const g=ctx.createGain();s.connect(f);f.connect(g);g.connect(out);s.start();
+    return[s].concat(lfo(0.6,0.12,g.gain,0.75));},
+  cafe(out){const s=noiseSource("brown"),f=ctx.createBiquadFilter();f.type="bandpass";f.frequency.value=520;f.Q.value=0.35;
+    const g=ctx.createGain();s.connect(f);f.connect(g);g.connect(out);s.start();
+    const parts=[s].concat(lfo(0.23,0.18,g.gain,0.7));
+    every("cafe",900,()=>{if(Math.random()<0.6)murmur(out);});return parts;},
+  white(out){const s=noiseSource("white");s.connect(out);s.start();return[s];},
+  pink(out){const s=noiseSource("pink");s.connect(out);s.start();return[s];},
+  brown(out){const s=noiseSource("brown");s.connect(out);s.start();return[s];},
+  birds(out){every("birds",1400,()=>{if(Math.random()<0.75)chirp(out);});chirp(out);return[];},
+  crickets(out){const parts=[];
+    [4200,4600,5000].forEach((fr,i)=>{
+      const o=ctx.createOscillator(),g=ctx.createGain(),am=ctx.createOscillator(),amg=ctx.createGain();
+      o.frequency.value=fr;g.gain.value=0.05;am.frequency.value=13+i*3;amg.gain.value=0.045;
+      am.connect(amg);amg.connect(g.gain);o.connect(g);g.connect(out);o.start();am.start();parts.push(o,am);});
+    return parts;},
+  campfire(out){const s=noiseSource("brown"),f=ctx.createBiquadFilter();f.type="lowpass";f.frequency.value=420;
+    s.connect(f);f.connect(out);s.start();
+    every("campfire",180,()=>{if(Math.random()<0.55)pop(out);});return[s];},
+  thunder(out){every("thunder",9000,()=>{if(Math.random()<0.7)rumble(out);});
+    setTimeout(()=>rumble(out),1200);return[];}
+};
+function chirp(out){
+  if(!ctx)return;const t=ctx.currentTime,o=ctx.createOscillator(),g=ctx.createGain();
+  const base=2400+Math.random()*1800,n=2+Math.floor(Math.random()*3);
+  o.type="sine";g.gain.setValueAtTime(0,t);o.connect(g);g.connect(out);
+  for(let i=0;i<n;i++){const s=t+i*0.16;
+    o.frequency.setValueAtTime(base,s);
+    o.frequency.exponentialRampToValueAtTime(base*(1.2+Math.random()*0.4),s+0.06);
+    o.frequency.exponentialRampToValueAtTime(base*0.9,s+0.12);
+    g.gain.setValueAtTime(0.0001,s);g.gain.exponentialRampToValueAtTime(0.12,s+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001,s+0.13);}
+  o.start(t);o.stop(t+n*0.16+0.1);
+}
+function pop(out){
+  if(!ctx)return;const t=ctx.currentTime,s=noiseSource("white",0.08),f=ctx.createBiquadFilter(),g=ctx.createGain();
+  f.type="highpass";f.frequency.value=900;s.loop=false;
+  g.gain.setValueAtTime(0.25+Math.random()*0.5,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.05+Math.random()*0.06);
+  s.connect(f);f.connect(g);g.connect(out);s.start(t);s.stop(t+0.15);
+}
+function rumble(out){
+  if(!ctx)return;const t=ctx.currentTime,s=noiseSource("brown",4),f=ctx.createBiquadFilter(),g=ctx.createGain();
+  f.type="lowpass";f.frequency.value=110;s.loop=false;
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.9,t+0.5);
+  g.gain.exponentialRampToValueAtTime(0.001,t+3.6);
+  s.connect(f);f.connect(g);g.connect(out);s.start(t);s.stop(t+4);
+}
+function murmur(out){
+  if(!ctx)return;const t=ctx.currentTime,o=ctx.createOscillator(),f=ctx.createBiquadFilter(),g=ctx.createGain();
+  o.type="sawtooth";o.frequency.value=95+Math.random()*70;
+  f.type="bandpass";f.frequency.value=500+Math.random()*700;f.Q.value=2.2;
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.035,t+0.09);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.32);
+  o.connect(f);f.connect(g);g.connect(out);o.start(t);o.stop(t+0.4);
+}
+function syncAudio(){
+  if(!ensureCtx()){setStatus("此瀏覽器不支援 WebAudio，僅能調整介面狀態，無法播放。");return false;}
+  if(ctx.state==="suspended"&&ctx.resume)ctx.resume();
+  CHANNELS.forEach(c=>{
+    const s=state.channels[c.id];
+    if(s.on&&!nodes[c.id]){
+      const out=chain();out.gain.value=s.vol;
+      nodes[c.id]={out:out,parts:BUILDERS[c.id](out)||[]};
+    }else if(!s.on&&nodes[c.id]){
+      stopNode(c.id);
+    }else if(s.on&&nodes[c.id]){
+      nodes[c.id].out.gain.setTargetAtTime(s.vol,ctx.currentTime,0.1);
+    }
+  });
+  if(masterGain)masterGain.gain.setTargetAtTime(state.master*(state.sleep?state.sleep.factor:1),ctx.currentTime,0.1);
+  return true;
+}
+function stopNode(id){
+  const nd=nodes[id];if(!nd)return;
+  if(timers[id]){clearInterval(timers[id]);delete timers[id];}
+  (nd.parts||[]).forEach(p=>{try{p.stop&&p.stop();}catch(e){}try{p.disconnect&&p.disconnect();}catch(e){}});
+  try{nd.out.disconnect();}catch(e){}
+  delete nodes[id];
+}
+function drawViz(){
+  const cv=document.getElementById("viz");if(!cv||!analyser)return;
+  let g=null;try{g=cv.getContext&&cv.getContext("2d");}catch(e){g=null;}
+  if(!g)return;
+  const data=new Uint8Array(analyser.frequencyBinCount);
+  const draw=()=>{
+    rafId=requestAnimationFrame(draw);
+    analyser.getByteFrequencyData(data);
+    g.fillStyle="#0a121c";g.fillRect(0,0,cv.width,cv.height);
+    const bars=48,bw=cv.width/bars;
+    for(let i=0;i<bars;i++){
+      const v=data[Math.floor(i/bars*data.length*0.7)]/255;
+      g.fillStyle=i%2?"#5ec8d8":"#f2b879";
+      g.fillRect(i*bw+2,cv.height-v*cv.height,bw-4,v*cv.height);
+    }
+  };
+  draw();
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+function setStatus(t){const el=$("status");if(el)el.textContent=t;}
+function render(){
+  CHANNELS.forEach(c=>{
+    const card=document.querySelector('[data-chan="'+c.id+'"]');
+    if(!card)return;
+    const s=state.channels[c.id];
+    card.classList.toggle("on",s.on);
+    const btn=card.querySelector(".toggle");
+    btn.textContent=s.on?"⏸ 播放中":"▶ 播放";btn.classList.toggle("on",s.on);
+    btn.setAttribute("aria-pressed",s.on?"true":"false");
+    card.querySelector("input[type=range]").value=Math.round(s.vol*100);
+    card.querySelector("output").textContent=Math.round(s.vol*100)+"%";
+  });
+  document.querySelectorAll("[data-preset]").forEach(b=>b.classList.toggle("on",b.getAttribute("data-preset")===state.preset));
+  $("masterVol").value=Math.round(state.master*100);
+  $("masterOut").textContent=Math.round(state.master*100)+"%";
+  $("mixSummary").textContent=mixSummary();
+}
+function buildUI(){
+  const grid=$("chanGrid");
+  CHANNELS.forEach(c=>{
+    const d=document.createElement("div");d.className="chan";d.setAttribute("data-chan",c.id);
+    d.innerHTML='<div class="top"><span class="nm">'+c.icon+" "+c.name+'</span>'+
+      '<button class="toggle" aria-pressed="false">▶ 播放</button></div>'+
+      '<p class="ds">'+c.desc+'</p>'+
+      '<div class="volrow"><span>音量</span><input type="range" min="0" max="100" value="'+Math.round(c.vol*100)+'" aria-label="'+c.name+'音量"><output>'+Math.round(c.vol*100)+'%</output></div>';
+    d.querySelector(".toggle").addEventListener("click",()=>{
+      setChannel(c.id,!state.channels[c.id].on);state.preset=null;
+      if(syncAudio())setStatus(state.channels[c.id].on?"正在播放："+c.name:"已停止："+c.name);
+      render();
+    });
+    d.querySelector("input[type=range]").addEventListener("input",e=>{
+      setChannel(c.id,null,Number(e.target.value)/100);syncAudio();render();
+    });
+    grid.appendChild(d);
+  });
+  const pr=$("presetRow");
+  PRESETS.forEach(p=>{
+    const b=document.createElement("button");b.textContent=p.name;b.setAttribute("data-preset",p.id);
+    b.addEventListener("click",()=>{applyPreset(p.id);if(syncAudio())setStatus("已套用預設："+p.name);render();});
+    pr.appendChild(b);
+  });
+  $("stopAll").addEventListener("click",()=>{stopAll();syncAudio();setStatus("已停止所有聲道。");render();});
+  $("masterVol").addEventListener("input",e=>{setMaster(Number(e.target.value)/100);syncAudio();render();});
+  $("sleepStart").addEventListener("click",()=>{
+    const min=Math.max(1,Number($("sleepMin").value)||30);
+    startSleep(min*60);
+  });
+  $("sleepCancel").addEventListener("click",()=>{cancelSleep();$("sleepStatus").textContent="已取消";});
+  $("recBtn").addEventListener("click",toggleRecord);
+  if(!recordSupported()){
+    $("recNote").textContent="⚠️ 此瀏覽器不支援 MediaRecorder，無法錄製混音；其餘功能不受影響。";
+    $("recBtn").disabled=true;
+  }else{
+    $("recNote").textContent="錄音在本機以 MediaRecorder 擷取目前混音，停止後提供下載連結，不會上傳。";
+  }
+  if(!audioSupported())setStatus("⚠️ 此瀏覽器不支援 WebAudio，無法播放合成聲音。");
+  render();
+}
+function startSleep(totalSec){
+  cancelSleep();
+  state.sleep={start:Date.now(),total:totalSec,factor:1};
+  $("sleepStatus").textContent="定時中："+Math.ceil(totalSec/60)+" 分鐘後淡出停止";
+  sleepTimer=setInterval(()=>{
+    if(!state.sleep)return;
+    const elapsed=(Date.now()-state.sleep.start)/1000;
+    state.sleep.factor=sleepFadeFactor(elapsed,state.sleep.total,60);
+    if(masterGain&&ctx)masterGain.gain.setTargetAtTime(state.master*state.sleep.factor,ctx.currentTime,0.2);
+    const remain=Math.max(0,state.sleep.total-elapsed);
+    $("sleepStatus").textContent="定時中：剩餘 "+Math.floor(remain/60)+" 分 "+Math.floor(remain%60)+" 秒";
+    if(elapsed>=state.sleep.total){
+      cancelSleep();stopAll();syncAudio();render();
+      $("sleepStatus").textContent="🌙 定時結束，已淡出並停止。";
+    }
+  },500);
+}
+function cancelSleep(){
+  if(sleepTimer){clearInterval(sleepTimer);sleepTimer=null;}
+  state.sleep=null;
+  if(masterGain&&ctx)masterGain.gain.setTargetAtTime(state.master,ctx.currentTime,0.1);
+}
+let recorder=null,recChunks=[];
+function toggleRecord(){
+  if(state.recording&&recorder){recorder.stop();return;}
+  if(!recordSupported()){$("recStatus").textContent="不支援 MediaRecorder";return;}
+  if(!syncAudio()||!recDest){$("recStatus").textContent="音訊尚未啟動，請先播放任一聲道。";return;}
+  try{
+    recChunks=[];recorder=new MediaRecorder(recDest.stream);
+    recorder.ondataavailable=e=>{if(e.data&&e.data.size)recChunks.push(e.data);};
+    recorder.onstop=()=>{
+      state.recording=false;$("recBtn").textContent="開始錄音";
+      const blob=new Blob(recChunks,{type:recorder.mimeType||"audio/webm"});
+      const url=URL.createObjectURL(blob);
+      $("recLink").innerHTML='<a class="dl" href="'+url+'" download="soundscape-mix.webm">⬇ 下載錄音</a>';
+      $("recStatus").textContent="錄音完成（"+Math.round(blob.size/1024)+" KB）";
+    };
+    recorder.start();state.recording=true;
+    $("recBtn").textContent="⏹ 停止錄音";$("recStatus").textContent="錄音中…";$("recLink").innerHTML="";
+  }catch(e){$("recStatus").textContent="錄音啟動失敗："+e.message;}
+}
+buildUI();
+window.__app={CHANNELS,PRESETS,state,generateNoise,mulberry32,setChannel,setMaster,effectiveGain,
+  activeChannels,applyPreset,stopAll,mixSummary,sleepFadeFactor,recordSupported,audioSupported,
+  startSleep,cancelSleep,render,syncAudio};
+</script>
+</body>
+</html>
